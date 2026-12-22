@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>实验室三维浏览</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#15181b;font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;color:#e9ecef;touch-action:none;-webkit-user-select:none;user-select:none}
+canvas{display:block}
+#load{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#15181b;z-index:9;gap:14px}
+#bar{width:min(60vw,320px);height:4px;background:#2b3035;border-radius:2px;overflow:hidden}#bar i{display:block;height:100%;width:0;background:#4dabf7}
+#ui{position:fixed;left:10px;top:10px;display:flex;flex-wrap:wrap;gap:6px;max-width:calc(100vw - 20px);z-index:5}
+button{font:inherit;font-size:14px;color:#e9ecef;background:rgba(20,24,28,.72);border:1px solid rgba(255,255,255,.18);border-radius:8px;padding:7px 11px;backdrop-filter:blur(6px)}
+button.on{background:#1971c2;border-color:#1971c2}
+#tip{position:fixed;left:0;right:0;bottom:10px;text-align:center;font-size:12.5px;opacity:.75;pointer-events:none;text-shadow:0 1px 3px #000}
+#joy{position:fixed;left:22px;bottom:34px;width:112px;height:112px;border-radius:50%;background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.25);display:none;z-index:5}
+#joy i{position:absolute;left:36px;top:36px;width:40px;height:40px;border-radius:50%;background:rgba(255,255,255,.45)}
+@media (pointer:coarse){#joy{display:block}}
+</style>
+<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/jsm/"}}</script>
+</head><body>
+<div id="load"><div id="lt">正在加载模型…</div><div id="bar"><i></i></div></div>
+<div id="ui"></div><div id="joy"><i></i></div><div id="tip"></div>
+<script type="module">
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {DRACOLoader} from 'three/addons/loaders/DRACOLoader.js';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+const Q=new URLSearchParams(location.search);
+const B=(x,y,z)=>new THREE.Vector3(x,z,-y);            // Blender 坐标 → three
+const coarse=matchMedia('(pointer:coarse)').matches;
+const R=new THREE.WebGLRenderer({antialias:!coarse,powerPreference:'high-performance',preserveDrawingBuffer:Q.has('shot')});
+R.setPixelRatio(Math.min(devicePixelRatio,coarse?1.5:2));R.setSize(innerWidth,innerHeight);
+R.toneMapping=THREE.NeutralToneMapping;R.toneMappingExposure=+(Q.get('exp')||1.58);R.localClippingEnabled=false;R.outputColorSpace=THREE.SRGBColorSpace;
+document.body.appendChild(R.domElement);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x1b1e21);
+const pm=new THREE.PMREMGenerator(R);const env=pm.fromScene(new RoomEnvironment(),.04).texture;scene.environment=env;scene.environmentIntensity=+(Q.get('env')||.15);
+const cam=new THREE.PerspectiveCamera(68,innerWidth/innerHeight,.05,80);
+const VIEWS={'休息区':[[2.6,3.4,1.5],[-40,-6]],'过道':[[1.0,1.2,1.5],[100,-4]],'茶水间':[[-1.2,4.6,1.5],[150,-6]],'办公室':[[-4.2,4.8,1.5],[120,-8]],'会议室':[[7.6,9.3,1.5],[250,-12]]};
+let yaw=0,pitch=0,mode='walk';const EYE=1.5;
+function setView(p,a){cam.position.copy(B(...p));yaw=a[0]*Math.PI/180;pitch=a[1]*Math.PI/180}
+function applyLook(){cam.quaternion.setFromEuler(new THREE.Euler(pitch,yaw,0,'YXZ'))}
+const orbit=new OrbitControls(cam,R.domElement);orbit.enabled=false;orbit.enableDamping=true;orbit.maxPolarAngle=Math.PI*.49;
+const ui=document.getElementById('ui'),tip=document.getElementById('tip');
+function btn(t,f){const b=document.createElement('button');b.textContent=t;b.onclick=e=>{f(b);b.blur()};ui.appendChild(b);return b}
+for(const k in VIEWS)btn(k,()=>{setMode('walk');setView(...VIEWS[k])});
+let ceil=[];const bO=btn('俯视',()=>setMode(mode==='walk'?'orbit':'walk'));
+function setMode(m){mode=m;orbit.enabled=m==='orbit';bO.classList.toggle('on',m==='orbit');R.clippingPlanes=m==='orbit'?clipTop:[];
+  if(m==='orbit'){orbit.target.copy(B(1.5,5.5,0));cam.position.copy(B(1.5,-6,13));}else setView(...VIEWS['休息区']);
+  tip.textContent=m==='orbit'?'拖动旋转 · 滚轮/双指缩放 · 右键/双指平移':(coarse?'左下摇杆走动 · 拖动屏幕转头 · 点门可开关':'W A S D 走动 · 按住鼠标拖动转头 · Shift 加速 · 点门可开关')}
+// ---------- 输入 ----------
+const keys={};addEventListener('keydown',e=>keys[e.code]=1);addEventListener('keyup',e=>keys[e.code]=0);
+let drag=null,moved=0;const el=R.domElement;
+el.addEventListener('pointerdown',e=>{if(mode!=='walk')return;drag={id:e.pointerId,x:e.clientX,y:e.clientY};moved=0;el.setPointerCapture(e.pointerId)});
+el.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id||mode!=='walk')return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.x=e.clientX;drag.y=e.clientY;moved+=Math.abs(dx)+Math.abs(dy);const s=.0042*(coarse?1.2:1);const g=coarse?1:-1;yaw+=dx*s*g;pitch=Math.max(-1.45,Math.min(1.45,pitch+dy*s*g))});
+el.addEventListener('pointerup',e=>{if(drag&&e.pointerId===drag.id){if(moved<6)pick(e);drag=null}});
+const joy=document.getElementById('joy'),knob=joy.firstElementChild;let jv=[0,0];
+function jset(e){const r=joy.getBoundingClientRect();let x=(e.clientX-r.left-56)/46,y=(e.clientY-r.top-56)/46;const l=Math.hypot(x,y);if(l>1){x/=l;y/=l}jv=[x,y];knob.style.transform=`translate(${x*36}px,${y*36}px)`}
+joy.addEventListener('pointerdown',e=>{joy.setPointerCapture(e.pointerId);jset(e);e.stopPropagation()});joy.addEventListener('pointermove',e=>{if(e.buttons||e.pointerType==='touch')jset(e)});
+const jend=()=>{jv=[0,0];knob.style.transform=''};joy.addEventListener('pointerup',jend);joy.addEventListener('pointercancel',jend);
+// ---------- 门 ----------
+const doors=[];const LM={};const ray=new THREE.Raycaster();
+function pick(e){ray.setFromCamera(new THREE.Vector2(e.clientX/innerWidth*2-1,-e.clientY/innerHeight*2+1),cam);
+  for(const d of doors){if(ray.intersectObject(d.o,true).length&&ray.intersectObject(d.o,true)[0].distance<6){d.t=Math.abs(d.t)>.1?0:d.open;return}}}
+// ---------- 加载 ----------
+const dr=new DRACOLoader().setDecoderPath('./lib/draco/');const L=new GLTFLoader().setDRACOLoader(dr);
+const bar=document.querySelector('#bar i'),lt=document.getElementById('lt');
+L.load(Q.get('m')||'scene.glb',g=>{
+  g.scene.traverse(o=>{
+    if(o.isMesh){
+      let nm=o.name;if(!/^[ADG]/.test(nm)&&o.parent)nm=o.parent.name;const cell=/^A_/.test(nm)?nm.replace(/_\d+$/,m=>m):null;
+      if(!/^G/.test(nm)&&!/^glass/.test(o.material.name||'')){o.material=o.material.clone();const m=o.material;
+        if(/^A_/.test(nm)){const key=(o.parent&&/^A_/.test(o.parent.name)?o.parent.name:nm);LM[key]=LM[key]||TL.load('lm/'+key+'.webp',t=>{t.flipY=false;t.colorSpace=THREE.SRGBColorSpace;t.channel=1;t.needsUpdate=true});const t=LM[key];t.flipY=false;t.colorSpace=THREE.SRGBColorSpace;t.channel=1;m.lightMap=t;m.vertexColors=false}
+        else m.lightMap=white;
+        m.lightMapIntensity=LMI}
+      const ms=Array.isArray(o.material)?o.material:[o.material];
+      for(const m of ms){const n=m.name||'';
+        if(m.map){m.map.anisotropy=8}
+        if(m.userData&&m.userData.mul){const u=m.userData.mul;m.color.setRGB(u[0],u[1],u[2])}
+        if(/^glass/.test(n))m.vertexColors=false;
+        if(/^glass_clear/.test(n)){m.transparent=true;m.opacity=.10;m.transmission=0;m.roughness=.03;m.metalness=0;m.color.set(0xdfeee8);m.depthWrite=false;m.envMapIntensity=1.2}
+        else if(/^glass_frost/.test(n)){m.transparent=true;m.opacity=.80;m.transmission=0;m.depthWrite=false;m.roughness=.6;m.lightMap=white;m.lightMapIntensity=LMI*.42}
+        else if(/^glass/.test(n)){m.transparent=true;m.transmission=0;m.opacity=Math.min(m.opacity,.16);m.depthWrite=false;m.roughness=.05}
+        else if(m.transmission>0){m.transmission=0;m.transparent=true;m.opacity=Math.min(m.opacity,.3);m.depthWrite=false}
+        if(m.transparent&&m.map&&!/glass/.test(n)){m.alphaTest=.02;m.depthWrite=false}
+        m.envMapIntensity=m.envMapIntensity??1}
+      if(/ceil|mt_cz|soffit/i.test(o.name))ceil.push(o)}
+    if(/_hinge$/.test(o.name)){const ex=o.userData||{};const open=(ex.open_sign||1)*(ex.max_deg?90:90)*Math.PI/180*(o.name.startsWith('door_W')?-1:1);doors.push({o,r0:0,cur:o.rotation.y,t:o.rotation.y,open:Math.abs(o.rotation.y)>.1?o.rotation.y:open})}
+  });
+  scene.add(g.scene);document.getElementById('load').remove();setMode('walk');
+  if(Q.get('mode')==='orbit')setMode('orbit');
+  if(Q.has('v')){const v=Q.get('v').split(',').map(Number);setView(v.slice(0,3),v.slice(3,5))}
+  window.READY=1;
+},p=>{if(p.total){bar.style.width=(p.loaded/p.total*100)+'%';lt.textContent='正在加载模型… '+(p.loaded/1048576).toFixed(0)+' / '+(p.total/1048576).toFixed(0)+' MB'}},e=>{lt.textContent='加载失败：'+e.message});
+const LMI=+(Q.get('amb')||6.283);const white=new THREE.DataTexture(new Uint8Array([255,255,255,255]),1,1);white.needsUpdate=true;const TL=new THREE.TextureLoader();const clipTop=[new THREE.Plane(new THREE.Vector3(0,-1,0),2.3)];
+addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();R.setSize(innerWidth,innerHeight)});
+const clk=new THREE.Clock();
+R.setAnimationLoop(()=>{const dt=Math.min(clk.getDelta(),.05);
+  if(mode==='walk'){let f=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0)-jv[1],s=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0)+jv[0];
+    const v=(keys.ShiftLeft?3.6:1.6)*dt;cam.position.x+=(-Math.sin(yaw)*f+Math.cos(yaw)*s)*v;cam.position.z+=(-Math.cos(yaw)*f-Math.sin(yaw)*s)*v;
+    if(keys.KeyE)cam.position.y+=v;if(keys.KeyQ)cam.position.y-=v;applyLook()}else orbit.update();
+  for(const d of doors){d.cur+=(d.t-d.cur)*Math.min(1,dt*4);d.o.rotation.y=d.cur}
+  R.render(scene,cam)});
+</script></body></html>
